@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رفیق‌چت</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { height: 100dvh; display: flex; flex-direction: column; background: #0f2a2e; color: #f4fbf9; font-family: Tahoma, sans-serif; }
+  header { padding: 14px; background: #16414a; display: flex; justify-content: space-between; align-items: center; }
+  input, button { font: 16px Tahoma; border: 0; border-radius: 24px; padding: 12px 18px; }
+  button { background: #ffb627; color: #0f2a2e; font-weight: bold; }
+  #auth { margin: auto; width: 85%; max-width: 340px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+  #chat { flex: 1; min-height: 0; flex-direction: column; }
+  #list { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 80%; padding: 8px 14px; border-radius: 16px; background: #1d535e; align-self: flex-end; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .msg.me { background: #2b7a5b; align-self: flex-start; }
+  .msg small { display: block; color: #ffd57a; font-size: 12px; }
+  form { display: flex; gap: 8px; padding: 10px; }
+  form input { flex: 1; min-width: 0; }
+  [hidden] { display: none !important; }
+  #chat:not([hidden]) { display: flex; }
+</style>
+</head>
+<body>
+<header><b>رفیق‌چت</b><button id="logout" hidden>خروج</button></header>
+
+<div id="auth">
+  <input id="email" type="email" placeholder="ایمیل" dir="ltr">
+  <input id="pass" type="password" placeholder="رمز (حداقل ۶ حرف)" dir="ltr">
+  <button id="login">ورود</button>
+  <button id="signup">ثبت‌نام</button>
+  <p id="error"></p>
+</div>
+
+<div id="chat" hidden>
+  <div id="list"></div>
+  <form id="form">
+    <input id="text" placeholder="پیام بنویس..." maxlength="1000" autocomplete="off">
+    <button>ارسال</button>
+  </form>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// این دو تا رو از پنل Supabase خودت بذار
+const URL_ = 'https://vxzgsheywygkkybzamrc.supabase.co';
+const KEY = 'sb_publishable_BX03HklIfXtrHo7M8WISfQ_AudF5baj';
+
+const $ = id => document.getElementById(id);
+let db, me, channel;
+const seen = new Set();
+
+try {
+  db = supabase.createClient(URL_, KEY);
+} catch (e) {
+  $('error').textContent = 'اول آدرس و کلید Supabase رو تو کد بذار (یا اینترنت رو چک کن).';
+}
+
+function show(m) {
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  const box = document.createElement('div');
+  box.className = 'msg' + (m.user_id === me ? ' me' : '');
+  const name = document.createElement('small');
+  name.textContent = m.name;
+  box.append(name, m.body); // متن خام، تا کسی نتونه کد تزریق کنه
+  $('list').append(box);
+  $('list').scrollTop = $('list').scrollHeight;
+}
+
+async function load() {
+  const { data, error } = await db.from('messages').select('*').order('id', { ascending: false }).limit(100);
+  if (error) return alert(error.message);
+  data.reverse().forEach(show);
+}
+
+function enter(user) {
+  if (me === user.id) return;
+  me = user.id;
+  $('auth').hidden = true;
+  $('chat').hidden = $('logout').hidden = false;
+  channel = db.channel('room')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => show(p.new))
+    .subscribe(status => { if (status === 'SUBSCRIBED') load(); });
+  load();
+}
+
+async function auth(type) {
+  if (!db) return;
+  const creds = { email: $('email').value.trim(), password: $('pass').value };
+  const { data, error } = type === 'up' ? await db.auth.signUp(creds) : await db.auth.signInWithPassword(creds);
+  if (error) $('error').textContent = error.message;
+  else if (data.session) enter(data.user);
+  else $('error').textContent = 'ایمیلت رو تأیید کن، بعد وارد شو.';
+}
+
+$('login').onclick = () => auth('in');
+$('signup').onclick = () => auth('up');
+$('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const body = $('text').value.trim();
+  if (!body) return;
+  $('text').value = '';
+  const { data, error } = await db.from('messages').insert({ body }).select().single();
+  if (error) { $('text').value = body; alert(error.message); }
+  else show(data);
+};
+
+if (db) db.auth.getSession().then(({ data }) => data.session && enter(data.session.user));
+</script>
+</body>
+</html>
